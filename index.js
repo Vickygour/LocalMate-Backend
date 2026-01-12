@@ -5,11 +5,11 @@ const cors = require('cors');
 
 const app = express();
 
-// Middleware
+// ✅ ALLOW ALL ORIGINS
 app.use(cors());
 app.use(express.json());
 
-// MongoDB Connection
+// MongoDB
 mongoose
   .connect(process.env.MONGO_URI)
   .then(() => console.log('✅ MongoDB Connected'))
@@ -18,30 +18,14 @@ mongoose
     process.exit(1);
   });
 
-// ✅ IMPORT ROUTES
-const UserRoutes = require('./Routes/UserRoutes');
-const PublicRoutes = require('./Routes/PublicRoutes');
-const AdminRoutes = require('./Routes/adminRoutes'); // Admin routes
-const DeliveryRoutes = require('./Routes/delivery'); // Admin routes
+// Routes
+app.use('/api/auth', require('./Routes/UserRoutes'));
+app.use('/api', require('./Routes/PublicRoutes'));
+app.use('/api/admin', require('./Routes/adminRoutes'));
+app.use('/api/delivery', require('./Routes/delivery'));
 
-// ✅ REGISTER ROUTES
-app.use('/api/auth', UserRoutes); // Auth routes
-app.use('/api', PublicRoutes); // Public routes
-app.use('/api/admin', AdminRoutes); // Admin routes (protected)
-app.use('/api/delivery', DeliveryRoutes); // Admin routes (protected)
-
-// Health check
 app.get('/', (req, res) => {
   res.send('Backend Running 🚀');
-});
-
-// Error handler
-app.use((err, req, res, next) => {
-  console.error('Server Error:', err);
-  res.status(err.statusCode || 500).json({
-    success: false,
-    message: err.message || 'Server Error',
-  });
 });
 
 const PORT = process.env.PORT || 5000;
