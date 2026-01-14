@@ -65,17 +65,44 @@ router.post('/shipment/create', async (req, res) => {
       receiver,
       package: packageDetails,
       deliveryMethod,
+      pricing: frontendPricing, // Frontend se pricing
     } = req.body;
 
-    // Calculate pricing based on weight, distance, method
-    const pricing = calculatePricing(
-      packageDetails.weight,
-      sender.address.pincode,
-      receiver.address.pincode,
-      deliveryMethod,
-    );
+    // Validate required fields
+    if (!sender || !receiver || !packageDetails || !deliveryMethod) {
+      return res.status(400).json({
+        success: false,
+        message: 'Missing required fields',
+      });
+    }
 
-    // Generate QR code for payment
+    // ✅ ALWAYS use frontend pricing if available
+    let pricing;
+    if (frontendPricing && typeof frontendPricing === 'object') {
+      pricing = {
+        basePrice: parseFloat(frontendPricing.basePrice) || 50,
+        weightCharges: parseFloat(frontendPricing.weightCharges) || 0,
+        distanceCharges: parseFloat(frontendPricing.distanceCharges) || 0,
+        methodMultiplier: parseFloat(frontendPricing.methodMultiplier) || 1,
+        subtotalBeforeMultiplier: parseFloat(frontendPricing.subtotalBeforeMultiplier) || 0,
+        subtotalAfterMultiplier: parseFloat(frontendPricing.subtotalAfterMultiplier) || 0,
+        tax: parseFloat(frontendPricing.tax) || 0,
+        total: parseFloat(frontendPricing.total) || 0,
+      };
+    } else {
+      // Calculate on backend with FIXED logic
+      pricing = calculatePricing(
+        packageDetails.weight,
+        sender.address.pincode,
+        receiver.address.pincode,
+        deliveryMethod,
+      );
+    }
+
+    // Generate tracking code
+    const trackingCode = generateTrackingCode();
+
+    // Generate QR code
     const qrCode = await generatePaymentQR(pricing.total);
 
     // Create shipment
@@ -84,13 +111,14 @@ router.post('/shipment/create', async (req, res) => {
       receiver,
       package: packageDetails,
       deliveryMethod,
-      pricing,
+      pricing, // ✅ FIXED pricing save hoga
       payment: {
         status: 'pending',
         qrCode,
       },
       status: 'pending',
       estimatedDelivery: calculateEstimatedDelivery(deliveryMethod),
+      trackingCode,
     });
 
     res.status(201).json({
@@ -100,9 +128,11 @@ router.post('/shipment/create', async (req, res) => {
         trackingCode: shipment.trackingCode,
         shipment,
         qrCode,
+        pricing, // Return pricing for verification
       },
     });
   } catch (error) {
+    console.error('Shipment creation error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to create shipment',
@@ -110,6 +140,19 @@ router.post('/shipment/create', async (req, res) => {
     });
   }
 });
+
+const generateTrackingCode = () => {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const prefix = 'LM-';
+  const suffix = '-IN';
+
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+
+  return prefix + code + suffix;
+};
 
 // ============ VERIFY PAYMENT ============
 router.post('/shipment/:trackingCode/verify-payment', async (req, res) => {
@@ -172,27 +215,44 @@ module.exports = router;
 
 // Helper Functions
 function calculatePricing(weight, originPin, destPin, method) {
+  // ✅ Frontend ke hisaab se FIXED rates use karein
   const basePrice = 50;
-  const weightCharge = weight * 20;
-  const distance = calculateDistance(originPin, destPin);
-  const distanceCharge = distance * 2;
 
-  const methodMultiplier = {
-    surface: 1,
-    express_air: 2.5,
-    cargo_ship: 1.5,
-  };
+  // ✅ FIXED: Frontend logic ke hisaab se weight charges
+  let weightCharges = 0;
+  if (weight <= 10) {
+    weightCharges = 30; // First 10kg fixed ₹30
+  } else {
+    const extraWeight = weight - 10;
+    weightCharges = 30 + extraWeight * 5; // ₹5 per extra kg
+  }
 
-  const subtotal =
-    (basePrice + weightCharge + distanceCharge) * methodMultiplier[method];
-  const tax = subtotal * 0.18; // 18% GST
+  // ✅ Distance charges - frontend me nahi dikh rahe, isliye 0
+  const distanceCharges = 0;
+
+  // ✅ Method multipliers
+  const methodMultiplier =
+    {
+      surface: 1,
+      express_air: 2.5,
+      cargo_ship: 1.5,
+    }[method] || 1;
+
+  // ✅ CORRECT CALCULATION (Frontend ke hisaab se):
+  const subtotalBeforeMultiplier = basePrice + weightCharges;
+  const subtotalAfterMultiplier = subtotalBeforeMultiplier * methodMultiplier;
+  const tax = subtotalAfterMultiplier * 0.18; // 18% GST
+  const total = subtotalAfterMultiplier + tax;
 
   return {
     basePrice,
-    weightCharges: weightCharge,
-    distanceCharges: distanceCharge,
-    tax,
-    total: subtotal + tax,
+    weightCharges: parseFloat(weightCharges.toFixed(2)),
+    distanceCharges,
+    methodMultiplier,
+    subtotalBeforeMultiplier: parseFloat(subtotalBeforeMultiplier.toFixed(2)),
+    subtotalAfterMultiplier: parseFloat(subtotalAfterMultiplier.toFixed(2)),
+    tax: parseFloat(tax.toFixed(2)),
+    total: parseFloat(total.toFixed(2)),
   };
 }
 
